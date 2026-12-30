@@ -1,0 +1,33 @@
+{
+  "sites": [
+    {
+      "name": "tetra",
+      "origin": "https://tetraxp.com",
+      "paths": [
+        "/",
+        "/art",
+        "/music"
+      ],
+      "content_type": "text/html",
+      "build_pattern": "(?:data-dpl-id=\"|[?&]dpl=)([a-zA-Z0-9_-]+)"
+    },
+    {
+      "name": "studio",
+      "origin": "https://xprmts.studio",
+      "paths": [
+        "/api/pulse"
+      ],
+      "content_type": "application/json",
+      "build_field": "commit"
+    },
+    {
+      "name": "ui",
+      "origin": "https://ui.xprmts.com",
+      "paths": [
+        "/js/app.js"
+      ],
+      "content_type": "javascript",
+      "imports": "[\"'](\\./(?:tools/)?[a-z0-9-]+-[A-Z0-9]{8}\\.js)[\"']"
+    }
+  ]
+}

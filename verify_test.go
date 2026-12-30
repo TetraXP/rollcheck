@@ -1,0 +1,173 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+type transport func(*http.Request) (*http.Response, error)
+
+func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type page struct{ kind, body string }
+type web map[string]page
+
+func (w web) serve(r *http.Request) (*http.Response, error) {
+	p, ok := w[r.URL.Host+r.URL.RequestURI()]
+	code := 200
+	if !ok {
+		code = 404
+	}
+	return &http.Response{StatusCode: code, Header: http.Header{"Content-Type": {p.kind}}, Body: io.NopCloser(strings.NewReader(p.body))}, nil
+}
+
+const js = "application/javascript; charset=utf-8"
+const html = "text/html"
+const app = "ui.xprmts.com/js/app.js"
+const chunk = "ui.xprmts.com/js/tools/art-ABCD1234.js"
+const pulse = "xprmts.studio/api/pulse"
+
+func good() web {
+	return web{
+		"tetraxp.com/":                      {html, `<html data-dpl-id="abc"><script src="/app.js?dpl=abc"></script>`},
+		"tetraxp.com/art":                   {html, `<script src="/app.js?dpl=abc"></script>`},
+		"tetraxp.com/music":                 {html, `<html data-dpl-id="abc">`},
+		pulse:                               {"application/json", `{"commit":"abc1234","tests":303}`},
+		app:                                 {js, `import "./core-X1Y2Z3A4.js";import("./core-X1Y2Z3A4.js")`},
+		"ui.xprmts.com/js/core-X1Y2Z3A4.js": {js, `import('./tools/art-ABCD1234.js')`},
+		chunk:                               {js, `export const v=1`},
+	}
+}
+
+func execute(t *testing.T, f transport, want int, args ...string) string {
+	t.Helper()
+	var out, err bytes.Buffer
+	client := &http.Client{Transport: f, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	code := run(context.Background(), append([]string{"-config", "examples/xprmts.json"}, args...), &out, &err, client)
+	if code != want {
+		t.Fatalf("want %d got %d: %s %s", want, code, out.String(), err.String())
+	}
+	return out.String() + err.String()
+}
+
+func TestThreeSites(t *testing.T) {
+	var out struct {
+		OK      bool
+		Results []Result
+	}
+	raw := execute(t, good().serve, 0, "-expect", "studio=abc1234", "-expect", "tetra=abc", "-json")
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !out.OK || len(out.Results) != 3 || out.Results[2].Assets != 2 || out.Results[2].Requests != 3 || len(out.Results[2].Build) != 64 {
+		t.Fatal(raw)
+	}
+}
+func TestFailures(t *testing.T) {
+	for _, v := range []struct {
+		name, key string
+		p         page
+		part      string
+	}{
+		{"mixed", "tetraxp.com/art", page{html, `<html data-dpl-id="old">`}, "mixed releases"},
+		{"in-page", "tetraxp.com/", page{html, `<html data-dpl-id="abc"><script src="/app.js?dpl=old">`}, "mixed build"},
+		{"absent", "tetraxp.com/art", page{html, "oops"}, "marker absent"},
+		{"empty", app, page{js, ""}, "empty response"},
+		{"no imports", app, page{js, "new format"}, "no matching imports"},
+		{"wrong type", chunk, page{html, "fallback"}, "expected JavaScript"},
+		{"json", pulse, page{"application/json", `{"commit":null}`}, "invalid field"},
+		{"oversized", pulse, page{"application/json", strings.Repeat(" ", maxBody+1)}, "exceeds"},
+	} {
+		t.Run(v.name, func(t *testing.T) {
+			w := good()
+			w[v.key] = v.p
+			if s := execute(t, w.serve, 1); !strings.Contains(s, v.part) {
+				t.Fatal(s)
+			}
+		})
+	}
+}
+func TestPreviousRelease(t *testing.T) {
+	w := good()
+	f := filepath.Join(t.TempDir(), "old.json")
+	execute(t, w.serve, 0, "-save", f)
+	original, _ := os.ReadFile(f)
+	w[app] = page{js, `import "./new-01234567.js"`}
+	w["ui.xprmts.com/js/new-01234567.js"] = page{js, "export default 2"}
+	if s := execute(t, w.serve, 0, "-site", "ui", "-before", f); !strings.Contains(s, "previous=2") {
+		t.Fatal(s)
+	}
+	w[chunk] = page{js, "different"}
+	if s := execute(t, w.serve, 1, "-before", f); !strings.Contains(s, "changed in place") {
+		t.Fatal(s)
+	}
+	delete(w, chunk)
+	if s := execute(t, w.serve, 1, "-before", f, "-save", f+".new"); !strings.Contains(s, "previous asset") || !strings.Contains(s, "404") {
+		t.Fatal(s)
+	}
+	if _, e := os.Stat(f + ".new"); !os.IsNotExist(e) {
+		t.Fatal("saved a broken release")
+	}
+	execute(t, w.serve, 2, "-save", f)
+	data, _ := os.ReadFile(f)
+	if !bytes.Equal(data, original) {
+		t.Fatal("overwrote baseline")
+	}
+}
+func TestRetries(t *testing.T) {
+	n := 0
+	call := func(r *http.Request) (*http.Response, error) {
+		n++
+		if n == 1 {
+			return nil, fmt.Errorf("not ready")
+		}
+		return good().serve(r)
+	}
+	execute(t, call, 0, "-site", "studio", "-attempts", "2", "-delay", "0")
+	if n != 2 {
+		t.Fatal(n)
+	}
+	slow := func(r *http.Request) (*http.Response, error) { <-r.Context().Done(); return nil, r.Context().Err() }
+	start := time.Now()
+	execute(t, slow, 1, "-site", "ui", "-timeout", "30ms", "-attempts", "2")
+	if time.Since(start) > time.Second {
+		t.Fatal("deadline was reset")
+	}
+}
+func TestInput(t *testing.T) {
+	never := func(r *http.Request) (*http.Response, error) { t.Fatal("unexpected network"); return nil, nil }
+	execute(t, never, 2, "-site", "bad")
+	execute(t, never, 2, "-expect", "other=x")
+	execute(t, never, 2, "-expect", "ui=")
+	execute(t, never, 2, "-site", "ui", "-expect", "tetra=x")
+	execute(t, good().serve, 1, "-site", "studio", "-expect", "studio=different")
+	for i, s := range []string{`{"sites":[],"unknown":true}`, `{"sites":[{"name":"a","origin":"https://demo.com","paths":["//other.com/"]}]}`, `{"sites":[]}{}`} {
+		f := filepath.Join(t.TempDir(), fmt.Sprint(i))
+		if err := os.WriteFile(f, []byte(s), 0600); err != nil {
+			t.Fatal(err)
+		}
+		execute(t, never, 2, "-config", f)
+	}
+}
+func TestRejectExternalImport(t *testing.T) {
+	c := Config{[]Site{{Name: "a", Origin: "https://example.com", Paths: []string{"/entry.js"}, Imports: `"([^"]+)"`}}}
+	plans, err := prepare(c, "", nil, Snapshot{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := web{"example.com/entry.js": {js, `import "https://other.example/app.js"`}}
+	r := Result{}
+	_, e := plans[0].check(context.Background(), &http.Client{Transport: transport(w.serve)}, &r)
+	if e == nil || r.Requests != 1 || !strings.Contains(e.Error(), "off-origin") {
+		t.Fatal(e)
+	}
+}

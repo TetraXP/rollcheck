@@ -1,0 +1,6 @@
+/rollcheck
+/rollcheck.exe
+/before.json
+/after.json
+/dist/
+/coverage.out
