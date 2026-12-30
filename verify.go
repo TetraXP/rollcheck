@@ -45,6 +45,7 @@ func capture(s string) (*regexp.Regexp, error) {
 	}
 	return re, nil
 }
+
 func (p plan) resolve(from, raw string) (string, error) {
 	rel, err := url.Parse(raw)
 	if err != nil || raw == "" || rel.Opaque != "" || rel.User != nil || rel.Fragment != "" || strings.Contains(raw, "\\") || strings.HasPrefix(raw, "//") {
@@ -63,6 +64,7 @@ func (p plan) resolve(from, raw string) (string, error) {
 	}
 	return u.RequestURI(), nil
 }
+
 func prepare(c Config, only string, want expectations, old Snapshot) ([]plan, error) {
 	if len(c.Sites) > 32 {
 		return nil, fmt.Errorf("more than 32 sites")
@@ -97,7 +99,7 @@ func prepare(c Config, only string, want expectations, old Snapshot) ([]plan, er
 			return nil, fmt.Errorf("%s imports: %w", s.Name, e)
 		}
 		if s.Content != "" {
-			if _, _, e := mime.ParseMediaType(s.Content); e != nil {
+			if kind, _, e := mime.ParseMediaType(s.Content); e != nil || kind != s.Content {
 				return nil, fmt.Errorf("%s: invalid content_type", s.Name)
 			}
 		}
@@ -188,7 +190,11 @@ func (p plan) extract(data []byte) (string, error) {
 		return "", nil
 	}
 	id := ""
-	for _, m := range p.marker.FindAllSubmatch(data, -1) {
+	markers := p.marker.FindAllSubmatch(data, 8193)
+	if len(markers) > 8192 {
+		return "", fmt.Errorf("too many build markers")
+	}
+	for _, m := range markers {
 		if !buildRE.Match(m[1]) {
 			return "", fmt.Errorf("invalid build marker")
 		}

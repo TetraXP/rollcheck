@@ -19,6 +19,7 @@ type transport func(*http.Request) (*http.Response, error)
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 type page struct{ kind, body string }
+
 type web map[string]page
 
 func (w web) serve(r *http.Request) (*http.Response, error) {
@@ -72,6 +73,7 @@ func TestThreeSites(t *testing.T) {
 		t.Fatal(raw)
 	}
 }
+
 func TestFailures(t *testing.T) {
 	for _, v := range []struct {
 		name, key string
@@ -96,6 +98,7 @@ func TestFailures(t *testing.T) {
 		})
 	}
 }
+
 func TestPreviousRelease(t *testing.T) {
 	w := good()
 	f := filepath.Join(t.TempDir(), "old.json")
@@ -123,6 +126,7 @@ func TestPreviousRelease(t *testing.T) {
 		t.Fatal("overwrote baseline")
 	}
 }
+
 func TestRetries(t *testing.T) {
 	n := 0
 	call := func(r *http.Request) (*http.Response, error) {
@@ -143,6 +147,7 @@ func TestRetries(t *testing.T) {
 		t.Fatal("deadline was reset")
 	}
 }
+
 func TestInput(t *testing.T) {
 	never := func(r *http.Request) (*http.Response, error) { t.Fatal("unexpected network"); return nil, nil }
 	execute(t, never, 2, "-site", "bad")
@@ -158,6 +163,7 @@ func TestInput(t *testing.T) {
 		execute(t, never, 2, "-config", f)
 	}
 }
+
 func TestRejectExternalImport(t *testing.T) {
 	c := Config{[]Site{{Name: "a", Origin: "https://example.com", Paths: []string{"/entry.js"}, Imports: `"([^"]+)"`}}}
 	plans, err := prepare(c, "", nil, Snapshot{})

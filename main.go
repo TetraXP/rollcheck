@@ -19,6 +19,7 @@ const version = "0.1.0"
 type Config struct {
 	Sites []Site `json:"sites"`
 }
+
 type Site struct {
 	Name         string   `json:"name"`
 	Origin       string   `json:"origin"`
@@ -28,15 +29,18 @@ type Site struct {
 	Imports      string   `json:"imports,omitempty"`
 	Content      string   `json:"content_type,omitempty"`
 }
+
 type Release struct {
 	Origin string            `json:"origin"`
 	Build  string            `json:"build,omitempty"`
 	Assets map[string]string `json:"assets"`
 }
+
 type Snapshot struct {
 	Version int                `json:"version"`
 	Sites   map[string]Release `json:"sites"`
 }
+
 type Result struct {
 	Site     string `json:"site"`
 	Build    string `json:"build,omitempty"`
@@ -47,9 +51,11 @@ type Result struct {
 	Millis   int64  `json:"duration_ms"`
 	Error    string `json:"error,omitempty"`
 }
+
 type expectations map[string]string
 
 func (e expectations) String() string { return "" }
+
 func (e expectations) Set(v string) error {
 	k, b, ok := strings.Cut(v, "=")
 	if !ok || k == "" || strings.TrimSpace(b) == "" || e[k] != "" {
