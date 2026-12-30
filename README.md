@@ -1,8 +1,8 @@
 # rollcheck
 
-Check a web release from the outside. Catch a stale commit, two pages serving different builds, or a missing JavaScript file that breaks tabs opened before a deploy.
+`rollcheck` checks whether pages serve the expected build and whether JavaScript files from the previous release still load.
 
-A green status code is only the first check. Suppose a browser loads `app.js` on Monday. On Tuesday the site ships a new bundle. When that browser opens a lazy-loaded panel it still asks for Monday's chunk. A fresh page load can work even when that request fails.
+A tab opened before a deploy can request an old chunk long after the new homepage goes live. Save a snapshot before deploying, then use `-before` to catch missing or changed chunks.
 
 ## Install
 
@@ -34,9 +34,9 @@ Save this as `rollcheck.json`. Replace the example host and field with your rele
 rollcheck -expect api=49fc5d2 -attempts 3 -delay 2s -json
 ```
 
-The endpoint must return HTTP 200 and the exact string `49fc5d2` in `{"release":{"commit":"49fc5d2"}}`. Without `-expect`, a well-formed but old build can pass.
+This check expects HTTP 200, a JSON response and `release.commit` equal to the string `49fc5d2`. Without `-expect`, a well-formed but old build can pass.
 
-## Three working configurations
+## Check a deployment
 
 [examples/xprmts.json](examples/xprmts.json) targets public, read-only routes. Run a single site with `-site` or omit it to check all three.
 
@@ -53,7 +53,7 @@ rollcheck -config examples/xprmts.json -site ui -save before.json
 rollcheck -config examples/xprmts.json -site ui -before before.json -save after.json
 ```
 
-Snapshots record the origin, build and SHA-256 digest of each imported file. Entry paths are allowed to change. Every previous import must still resolve with the same bytes, even when the new entry no longer references it. A new snapshot contains only the current graph. Store snapshots as private CI artifacts if URLs are sensitive. Files are created exclusively after all selected sites pass. Choose a new output path each time.
+Snapshots record the origin, build and SHA-256 digest of each imported file. Entry paths are allowed to change. Every previous import must still resolve with the same bytes, even when the new entry no longer references it. A new snapshot contains only the current graph. Store snapshots as private CI artifacts if URLs are sensitive. `-save` writes a new file only after every selected site passes. It refuses to overwrite an existing snapshot.
 
 ## Configuration
 
@@ -61,7 +61,7 @@ Snapshots record the origin, build and SHA-256 digest of each imported file. Ent
 - `build_field` reads a dot-separated string field from JSON. For HTML use `build_pattern`, a Go regular expression with one capture group. Every match on every entry must agree. IDs allow letters, digits and `._:+-` up to 160 characters.
 - Omit both selectors to fingerprint entry and asset bytes. Results change when any included file changes, so choose deterministic inputs.
 - `content_type` checks the entry media type without parameters. Use `javascript` for common JavaScript media types.
-- `imports` is an optional Go regular expression with one capture for a JS reference. Relative paths resolve from each file. The walker deduplicates cycles and fails if it finds no imports. Match only immutable files. This is a rule for a known bundle format, not a JavaScript parser.
+- `imports` is an optional Go regular expression with one capture for a JS reference. Relative paths resolve from each file. The walker deduplicates cycles and fails if it finds no imports. Match only immutable files. The expression must match your bundler’s output.
 
 ## CI behavior
 
@@ -73,9 +73,9 @@ Snapshots record the origin, build and SHA-256 digest of each imported file. Ent
 | 1 | A release check failed or was interrupted |
 | 2 | Invalid arguments, configuration, snapshot or file operation |
 
-`-json` emits one report with `ok` and ordered `results`. Each result includes requests, attempts, duration in milliseconds, current asset count, verified previous assets and any failure. Configuration and file errors go to stderr. Use the exit status as the CI gate.
+`-json` emits one report with `ok` and ordered `results`. Each result includes requests, attempts, duration in milliseconds, current asset count, verified previous assets and any failure. Configuration and file errors go to stderr. Use the exit code in CI. A snapshot write can fail after the JSON report shows `"ok": true`.
 
-The client accepts only 200 responses, rejects redirects, and limits bodies to 4 MiB and current graphs to 256 imported files per site. Use trusted configs and snapshots. The CLI makes outbound GETs to configured origins, including private ones if requested. It never publishes, purges caches, or rolls back. A passing check covers the configured files from the runner's location. Keep browser tests for execution and interaction.
+The client accepts only 200 responses, rejects redirects, and limits bodies to 4 MiB and current graphs to 256 imported files per site. Use trusted configs and snapshots. The CLI makes outbound GETs to configured origins, including private ones if requested. It checks the responses without running the JavaScript.
 
 ## Development
 
