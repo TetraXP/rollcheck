@@ -288,7 +288,7 @@ func (p plan) check(ctx context.Context, c *http.Client, r *Result) (Release, er
 			}
 			hash = digest(b)
 		}
-		if hash != p.previous.Assets[k] {
+		if !strings.EqualFold(hash, p.previous.Assets[k]) {
 			return state, fmt.Errorf("previous asset %s changed in place", k)
 		}
 		r.Previous++

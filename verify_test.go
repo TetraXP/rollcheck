@@ -104,6 +104,23 @@ func TestPreviousRelease(t *testing.T) {
 	f := filepath.Join(t.TempDir(), "old.json")
 	execute(t, w.serve, 0, "-save", f)
 	original, _ := os.ReadFile(f)
+	t.Run("uppercase asset digests", func(t *testing.T) {
+		var old Snapshot
+		if err := decode(f, &old); err != nil {
+			t.Fatal(err)
+		}
+		assets := old.Sites["ui"].Assets
+		for path, hash := range assets {
+			assets[path] = strings.ToUpper(hash)
+		}
+		upper := filepath.Join(t.TempDir(), "uppercase.json")
+		if err := save(upper, old); err != nil {
+			t.Fatal(err)
+		}
+		if s := execute(t, w.serve, 0, "-site", "ui", "-before", upper); !strings.Contains(s, "previous=2") {
+			t.Fatal(s)
+		}
+	})
 	w[app] = page{js, `import "./new-01234567.js"`}
 	w["ui.xprmts.com/js/new-01234567.js"] = page{js, "export default 2"}
 	if s := execute(t, w.serve, 0, "-site", "ui", "-before", f); !strings.Contains(s, "previous=2") {
