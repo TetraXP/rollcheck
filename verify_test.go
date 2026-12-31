@@ -103,7 +103,10 @@ func TestPreviousRelease(t *testing.T) {
 	w := good()
 	f := filepath.Join(t.TempDir(), "old.json")
 	execute(t, w.serve, 0, "-save", f)
-	original, _ := os.ReadFile(f)
+	original, err := os.ReadFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Run("uppercase asset digests", func(t *testing.T) {
 		var old Snapshot
 		if err := decode(f, &old); err != nil {
@@ -138,30 +141,28 @@ func TestPreviousRelease(t *testing.T) {
 		t.Fatal("saved a broken release")
 	}
 	execute(t, w.serve, 2, "-save", f)
-	data, _ := os.ReadFile(f)
+	data, err := os.ReadFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !bytes.Equal(data, original) {
 		t.Fatal("overwrote baseline")
 	}
 }
 
-func TestRetries(t *testing.T) {
-	n := 0
+func TestRetriesShareDeadline(t *testing.T) {
+	var deadlines []time.Time
 	call := func(r *http.Request) (*http.Response, error) {
-		n++
-		if n == 1 {
+		deadline, _ := r.Context().Deadline()
+		deadlines = append(deadlines, deadline)
+		if len(deadlines) == 1 {
 			return nil, fmt.Errorf("not ready")
 		}
 		return good().serve(r)
 	}
 	execute(t, call, 0, "-site", "studio", "-attempts", "2", "-delay", "0")
-	if n != 2 {
-		t.Fatal(n)
-	}
-	slow := func(r *http.Request) (*http.Response, error) { <-r.Context().Done(); return nil, r.Context().Err() }
-	start := time.Now()
-	execute(t, slow, 1, "-site", "ui", "-timeout", "30ms", "-attempts", "2")
-	if time.Since(start) > time.Second {
-		t.Fatal("deadline was reset")
+	if len(deadlines) != 2 || deadlines[0].IsZero() || !deadlines[0].Equal(deadlines[1]) {
+		t.Fatalf("expected two requests with the same deadline, got %v", deadlines)
 	}
 }
 

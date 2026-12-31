@@ -8,11 +8,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"mime"
 	"net/http"
 	"net/url"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -241,26 +242,30 @@ func (p plan) check(ctx context.Context, c *http.Client, r *Result) (Release, er
 				return state, fmt.Errorf("%s: mixed releases %s and %s", path, state.Build, id)
 			}
 			state.Build = id
-			roots[path] = digest(data)
+			if id == "" {
+				roots[path] = digest(data)
+			}
 		}
-		if p.imports != nil {
-			matches := p.imports.FindAllSubmatch(data, maxAssets*8+1)
-			if len(matches) > maxAssets*8 {
-				return state, fmt.Errorf("too many references in %s", path)
+		if p.imports == nil {
+			continue
+		}
+		matches := p.imports.FindAllSubmatch(data, maxAssets*8+1)
+		if len(matches) > maxAssets*8 {
+			return state, fmt.Errorf("too many references in %s", path)
+		}
+		for _, m := range matches {
+			ref, e := p.resolve(path, string(m[1]))
+			if e != nil {
+				return state, fmt.Errorf("%s: %w", path, e)
 			}
-			for _, m := range matches {
-				ref, e := p.resolve(path, string(m[1]))
-				if e != nil {
-					return state, fmt.Errorf("%s: %w", path, e)
-				}
-				if !seen[ref] {
-					if len(queue)-len(p.Paths) >= maxAssets {
-						return state, fmt.Errorf("asset limit exceeded")
-					}
-					seen[ref] = true
-					queue = append(queue, ref)
-				}
+			if seen[ref] {
+				continue
 			}
+			if len(queue)-len(p.Paths) >= maxAssets {
+				return state, fmt.Errorf("asset limit exceeded")
+			}
+			seen[ref] = true
+			queue = append(queue, ref)
 		}
 	}
 	if p.imports != nil && len(state.Assets) == 0 {
@@ -274,12 +279,7 @@ func (p plan) check(ctx context.Context, c *http.Client, r *Result) (Release, er
 		return state, fmt.Errorf("expected %s, got %s", p.expected, state.Build)
 	}
 	// The previous graph can contain files no longer reachable from the new entry point.
-	var paths []string
-	for k := range p.previous.Assets {
-		paths = append(paths, k)
-	}
-	sort.Strings(paths)
-	for _, k := range paths {
+	for _, k := range slices.Sorted(maps.Keys(p.previous.Assets)) {
 		hash, ok := state.Assets[k]
 		if !ok {
 			b, err := p.fetch(ctx, c, r, k, "javascript")

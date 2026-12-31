@@ -99,6 +99,53 @@ func save(path string, s Snapshot) error {
 	return err
 }
 
+func (p plan) checkWithRetries(ctx context.Context, client *http.Client, r *Result, attempts int, delay time.Duration) (Release, error) {
+	var state Release
+	var err error
+	for i := 1; i <= attempts; i++ {
+		if i > 1 {
+			select {
+			case <-ctx.Done():
+				return state, ctx.Err()
+			case <-time.After(delay):
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return state, err
+		}
+		r.Attempts = i
+		r.Previous = 0
+		state, err = p.check(ctx, client, r)
+		if err == nil {
+			return state, ctx.Err()
+		}
+	}
+	return state, err
+}
+
+type report struct {
+	OK      bool     `json:"ok"`
+	Results []Result `json:"results"`
+}
+
+func (rep report) write(out io.Writer, machine bool) error {
+	if machine {
+		return json.NewEncoder(out).Encode(rep)
+	}
+	for _, r := range rep.Results {
+		status, detail := "PASS", ""
+		if r.Error != "" {
+			status, detail = "FAIL", "  "+r.Error
+		}
+		_, err := fmt.Fprintf(out, "%-4s  %-15s build=%s  assets=%d  previous=%d  requests=%d  %dms%s\n",
+			status, r.Site, r.Build, r.Assets, r.Previous, r.Requests, r.Millis, detail)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func run(ctx context.Context, args []string, out, stderr io.Writer, client *http.Client) int {
 	flags := flag.NewFlagSet("rollcheck", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -145,75 +192,41 @@ func run(ctx context.Context, args []string, out, stderr io.Writer, client *http
 	if err != nil {
 		return fail(err)
 	}
-	report := make([]Result, 0, len(plans))
+	summary := report{OK: true, Results: make([]Result, 0, len(plans))}
 	next := Snapshot{Version: 1, Sites: make(map[string]Release)}
-	code := 0
 	for _, p := range plans {
 		start := time.Now()
 		local, cancel := context.WithTimeout(ctx, *limit)
 		r := Result{Site: p.Name}
-		var state Release
-		for i := 1; i <= *attempts; i++ {
-			if i > 1 {
-				select {
-				case <-local.Done():
-				case <-time.After(*wait):
-				}
-			}
-			if local.Err() != nil {
-				err = local.Err()
-				break
-			}
-			r.Attempts = i
-			r.Previous = 0
-			state, err = p.check(local, client, &r)
-			if err == nil {
-				err = local.Err()
-				break
-			}
-		}
+		state, err := p.checkWithRetries(local, client, &r, *attempts, *wait)
 		cancel()
 		r.Millis = time.Since(start).Milliseconds()
 		r.Build = state.Build
 		r.Assets = len(state.Assets)
 		if err != nil {
 			r.Error = err.Error()
-			code = 1
+			summary.OK = false
 		} else {
 			next.Sites[p.Name] = state
 		}
-		report = append(report, r)
+		summary.Results = append(summary.Results, r)
 		if ctx.Err() != nil {
-			code = 1
+			summary.OK = false
 			break
 		}
 	}
-	if *machine {
-		if err := json.NewEncoder(out).Encode(struct {
-			OK      bool     `json:"ok"`
-			Results []Result `json:"results"`
-		}{code == 0, report}); err != nil {
-			return fail(err)
-		}
-	} else {
-		for _, r := range report {
-			status, detail := "PASS", ""
-			if r.Error != "" {
-				status, detail = "FAIL", "  "+r.Error
-			}
-			_, err := fmt.Fprintf(out, "%-4s  %-15s build=%s  assets=%d  previous=%d  requests=%d  %dms%s\n",
-				status, r.Site, r.Build, r.Assets, r.Previous, r.Requests, r.Millis, detail)
-			if err != nil {
-				return fail(err)
-			}
-		}
+	if err := summary.write(out, *machine); err != nil {
+		return fail(err)
 	}
-	if code == 0 && *snapshot != "" {
+	if !summary.OK {
+		return 1
+	}
+	if *snapshot != "" {
 		if err := save(*snapshot, next); err != nil {
 			return fail(err)
 		}
 	}
-	return code
+	return 0
 }
 
 func main() {
