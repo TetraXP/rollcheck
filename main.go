@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -66,20 +67,60 @@ func (e expectations) Set(v string) error {
 }
 
 func decode(path string, v any) error {
-	f, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	d := json.NewDecoder(f)
-	d.DisallowUnknownFields()
-	if err := d.Decode(v); err != nil {
+	if err := decodeJSON(data, v); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	if d.Decode(new(any)) != io.EOF {
-		return fmt.Errorf("%s: unexpected trailing data", path)
-	}
 	return nil
+}
+
+func decodeJSON(data []byte, v any) error {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	d.UseNumber()
+	if err := d.Decode(v); err != nil {
+		return err
+	}
+	if d.Decode(new(any)) != io.EOF {
+		return fmt.Errorf("unexpected trailing data")
+	}
+	// encoding/json can silently replace a build ID or an old asset digest.
+	keys := json.NewDecoder(bytes.NewReader(data))
+	keys.UseNumber()
+	return checkKeys(keys)
+}
+
+// Walk one already validated value, tracking decoded keys separately in each object.
+func checkKeys(d *json.Decoder) error {
+	token, err := d.Token()
+	if err != nil {
+		return err
+	}
+	if token != json.Delim('{') && token != json.Delim('[') {
+		return nil
+	}
+	seen := make(map[string]bool)
+	for d.More() {
+		if token == json.Delim('{') {
+			key, err := d.Token()
+			if err != nil {
+				return err
+			}
+			name := key.(string)
+			if seen[name] {
+				return fmt.Errorf("duplicate JSON key %q", name)
+			}
+			seen[name] = true
+		}
+		if err := checkKeys(d); err != nil {
+			return err
+		}
+	}
+	_, err = d.Token()
+	return err
 }
 
 func save(path string, s Snapshot) error {

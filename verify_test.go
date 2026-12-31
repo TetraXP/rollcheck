@@ -86,6 +86,7 @@ func TestFailures(t *testing.T) {
 		{"empty", app, page{js, ""}, "empty response"},
 		{"no imports", app, page{js, "new format"}, "no matching imports"},
 		{"wrong type", chunk, page{html, "fallback"}, "expected JavaScript"},
+		{"duplicate build", pulse, page{"application/json", `{"commit":"old","comm\u0069t":"abc1234"}`}, "duplicate"},
 		{"json", pulse, page{"application/json", `{"commit":null}`}, "invalid field"},
 		{"oversized", pulse, page{"application/json", strings.Repeat(" ", maxBody+1)}, "exceeds"},
 	} {
@@ -147,6 +148,20 @@ func TestPreviousRelease(t *testing.T) {
 	}
 	if !bytes.Equal(data, original) {
 		t.Fatal("overwrote baseline")
+	}
+}
+
+func TestAmbiguousBaseline(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "before.json")
+	// A duplicate path can hide a digest mismatch if only its final value is checked.
+	raw := fmt.Sprintf(`{"version":1,"sites":{"ui":{"origin":"https://ui.xprmts.com","build":"old",
+		"assets":{"/js/tools/art-ABCD1234.js":%q,"/js/tools/art-ABCD1234.js":%q}}}}`,
+		digest([]byte("old")), digest([]byte(good()[chunk].body)))
+	if err := os.WriteFile(f, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if s := execute(t, good().serve, 2, "-site", "ui", "-before", f); !strings.Contains(s, "duplicate") {
+		t.Fatal(s)
 	}
 }
 
@@ -232,7 +247,12 @@ func TestInput(t *testing.T) {
 	execute(t, never, 2, "-expect", "ui=")
 	execute(t, never, 2, "-site", "ui", "-expect", "tetra=x")
 	execute(t, good().serve, 1, "-site", "studio", "-expect", "studio=different")
-	for i, s := range []string{`{"sites":[],"unknown":true}`, `{"sites":[{"name":"a","origin":"https://demo.com","paths":["//other.com/"]}]}`, `{"sites":[]}{}`} {
+	for i, s := range []string{
+		`{"sites":[],"unknown":true}`,
+		`{"sites":[{"name":"a","origin":"https://demo.com","paths":["//other.com/"]}]}`,
+		`{"sites":[{"name":"a","origin":"https://demo.com","paths":["/old"],"paths":["/new"]}]}`,
+		`{"sites":[]}{}`,
+	} {
 		f := filepath.Join(t.TempDir(), fmt.Sprint(i))
 		if err := os.WriteFile(f, []byte(s), 0600); err != nil {
 			t.Fatal(err)

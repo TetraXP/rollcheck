@@ -57,6 +57,8 @@ Snapshots record the origin, build and SHA-256 digest of each imported file. Ent
 
 ## Configuration
 
+Use unique keys in each JSON object. Duplicate keys in a config, snapshot or `build_field` response fail the check because they can hide conflicting releases or digests.
+
 - `name` is unique. `origin` is an HTTP(S) origin without a trailing slash. `paths` lists 1 to 32 canonical paths starting with `/`.
 - `build_field` reads a dot-separated string field from JSON. For HTML use `build_pattern`, a Go regular expression with one capture group. Every match on every entry must agree. IDs allow letters, digits and `._:+-` up to 160 characters.
 - Omit both selectors to fingerprint entry and asset bytes. Results change when any included file changes, so choose deterministic inputs.

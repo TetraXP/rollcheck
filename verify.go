@@ -180,8 +180,8 @@ func (p plan) fetch(ctx context.Context, c *http.Client, r *Result, path, kind s
 func (p plan) extract(data []byte) (string, error) {
 	if p.BuildField != "" {
 		var v any
-		if err := json.Unmarshal(data, &v); err != nil {
-			return "", fmt.Errorf("invalid JSON")
+		if err := decodeJSON(data, &v); err != nil {
+			return "", fmt.Errorf("invalid JSON: %w", err)
 		}
 		for _, key := range strings.Split(p.BuildField, ".") {
 			obj, _ := v.(map[string]any)
