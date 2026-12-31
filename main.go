@@ -169,8 +169,19 @@ func run(ctx context.Context, args []string, out, stderr io.Writer, client *http
 		return 2
 	}
 	if *show {
-		fmt.Fprintln(out, version)
+		if _, err := fmt.Fprintln(out, version); err != nil {
+			return fail(err)
+		}
 		return 0
+	}
+	var empty string
+	flags.Visit(func(f *flag.Flag) {
+		if (f.Name == "before" || f.Name == "save" || f.Name == "site") && f.Value.String() == "" {
+			empty = f.Name
+		}
+	})
+	if empty != "" {
+		return fail(fmt.Errorf("-%s requires a nonempty value", empty))
 	}
 	if flags.NArg() != 0 || *limit <= 0 || *attempts < 1 || *attempts > 5 || *wait < 0 {
 		return fail("invalid arguments, see -help")
@@ -218,7 +229,7 @@ func run(ctx context.Context, args []string, out, stderr io.Writer, client *http
 	if err := summary.write(out, *machine); err != nil {
 		return fail(err)
 	}
-	if !summary.OK {
+	if !summary.OK || ctx.Err() != nil {
 		return 1
 	}
 	if *snapshot != "" {

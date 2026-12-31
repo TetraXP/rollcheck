@@ -185,21 +185,48 @@ func TestReportWriteFailure(t *testing.T) {
 	reader, out := io.Pipe()
 	reader.Close()
 	defer out.Close()
-	var stderr bytes.Buffer
 	f := filepath.Join(t.TempDir(), "unreported.json")
 	client := &http.Client{Transport: transport(good().serve)}
-	args := []string{"-config", "examples/xprmts.json", "-save", f}
-	code := run(context.Background(), args, out, &stderr, client)
-	if code != 2 || !strings.Contains(stderr.String(), io.ErrClosedPipe.Error()) {
-		t.Errorf("exit %d, stderr %q", code, stderr.String())
+	for _, args := range [][]string{{"-config", "examples/xprmts.json", "-save", f}, {"-version"}} {
+		var stderr bytes.Buffer
+		code := run(context.Background(), args, out, &stderr, client)
+		if code != 2 || !strings.Contains(stderr.String(), io.ErrClosedPipe.Error()) {
+			t.Errorf("%v: exit %d, stderr %q", args, code, stderr.String())
+		}
 	}
 	if _, err := os.Stat(f); !os.IsNotExist(err) {
 		t.Fatal("saved a release after report output failed")
 	}
 }
 
+type interruptWriter struct{ cancel context.CancelFunc }
+
+func (w interruptWriter) Write(p []byte) (int, error) {
+	w.cancel()
+	return len(p), nil
+}
+
+func TestInterruptedReportDoesNotSave(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f := filepath.Join(t.TempDir(), "interrupted.json")
+	client := &http.Client{Transport: transport(good().serve)}
+	args := []string{"-config", "examples/xprmts.json", "-save", f}
+	if code := run(ctx, args, interruptWriter{cancel}, io.Discard, client); code != 1 {
+		t.Errorf("interrupted command exited %d, want 1", code)
+	}
+	if _, err := os.Stat(f); !os.IsNotExist(err) {
+		t.Fatal("saved a release after interruption")
+	}
+}
+
 func TestInput(t *testing.T) {
 	never := func(r *http.Request) (*http.Response, error) { t.Fatal("unexpected network"); return nil, nil }
+	for _, option := range []string{"-before", "-save", "-site"} {
+		if s := execute(t, never, 2, option, ""); !strings.Contains(s, option) {
+			t.Fatal(s)
+		}
+	}
 	execute(t, never, 2, "-site", "bad")
 	execute(t, never, 2, "-expect", "other=x")
 	execute(t, never, 2, "-expect", "ui=")
@@ -214,16 +241,21 @@ func TestInput(t *testing.T) {
 	}
 }
 
-func TestRejectExternalImport(t *testing.T) {
+func TestRejectInvalidImports(t *testing.T) {
 	c := Config{[]Site{{Name: "a", Origin: "https://example.com", Paths: []string{"/entry.js"}, Imports: `"([^"]+)"`}}}
 	plans, err := prepare(c, "", nil, Snapshot{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := web{"example.com/entry.js": {js, `import "https://other.example/app.js"`}}
-	r := Result{}
-	_, e := plans[0].check(context.Background(), &http.Client{Transport: transport(w.serve)}, &r)
-	if e == nil || r.Requests != 1 || !strings.Contains(e.Error(), "off-origin") {
-		t.Fatal(e)
+	for _, tc := range []struct{ ref, want string }{
+		{"https://other.example/app.js", "off-origin"},
+		{"https://example.com//app.js", "invalid path"},
+	} {
+		w := web{"example.com/entry.js": {js, fmt.Sprintf("import %q", tc.ref)}}
+		r := Result{}
+		_, err := plans[0].check(context.Background(), &http.Client{Transport: transport(w.serve)}, &r)
+		if err == nil || r.Requests != 1 || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %d requests, error %v", tc.ref, r.Requests, err)
+		}
 	}
 }

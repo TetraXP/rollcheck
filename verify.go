@@ -63,7 +63,12 @@ func (p plan) resolve(from, raw string) (string, error) {
 	if u.Host != p.base.Host || u.Scheme != p.base.Scheme || u.User != nil {
 		return "", fmt.Errorf("off-origin reference rejected")
 	}
-	return u.RequestURI(), nil
+	// A path starting with // would be read as an authority in a saved snapshot.
+	path := u.RequestURI()
+	if strings.HasPrefix(path, "//") {
+		return "", fmt.Errorf("invalid path or asset reference")
+	}
+	return path, nil
 }
 
 func prepare(c Config, only string, want expectations, old Snapshot) ([]plan, error) {
