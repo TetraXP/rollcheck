@@ -165,6 +165,38 @@ func TestRetries(t *testing.T) {
 	}
 }
 
+func TestResponseAfterDeadline(t *testing.T) {
+	late := func(r *http.Request) (*http.Response, error) {
+		<-r.Context().Done()
+		return good().serve(r)
+	}
+	f := filepath.Join(t.TempDir(), "late.json")
+	s := execute(t, late, 1, "-site", "studio", "-timeout", "10ms", "-save", f)
+	if !strings.Contains(s, context.DeadlineExceeded.Error()) {
+		t.Fatal(s)
+	}
+	if _, err := os.Stat(f); !os.IsNotExist(err) {
+		t.Fatal("saved a release after its deadline")
+	}
+}
+
+func TestReportWriteFailure(t *testing.T) {
+	reader, out := io.Pipe()
+	reader.Close()
+	defer out.Close()
+	var stderr bytes.Buffer
+	f := filepath.Join(t.TempDir(), "unreported.json")
+	client := &http.Client{Transport: transport(good().serve)}
+	args := []string{"-config", "examples/xprmts.json", "-save", f}
+	code := run(context.Background(), args, out, &stderr, client)
+	if code != 2 || !strings.Contains(stderr.String(), io.ErrClosedPipe.Error()) {
+		t.Errorf("exit %d, stderr %q", code, stderr.String())
+	}
+	if _, err := os.Stat(f); !os.IsNotExist(err) {
+		t.Fatal("saved a release after report output failed")
+	}
+}
+
 func TestInput(t *testing.T) {
 	never := func(r *http.Request) (*http.Response, error) { t.Fatal("unexpected network"); return nil, nil }
 	execute(t, never, 2, "-site", "bad")

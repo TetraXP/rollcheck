@@ -168,6 +168,7 @@ func run(ctx context.Context, args []string, out, stderr io.Writer, client *http
 			r.Previous = 0
 			state, err = p.check(local, client, &r)
 			if err == nil {
+				err = local.Err()
 				break
 			}
 		}
@@ -196,15 +197,15 @@ func run(ctx context.Context, args []string, out, stderr io.Writer, client *http
 		}
 	} else {
 		for _, r := range report {
-			status := "PASS"
+			status, detail := "PASS", ""
 			if r.Error != "" {
-				status = "FAIL"
+				status, detail = "FAIL", "  "+r.Error
 			}
-			fmt.Fprintf(out, "%-4s  %-15s build=%s  assets=%d  previous=%d  requests=%d  %dms", status, r.Site, r.Build, r.Assets, r.Previous, r.Requests, r.Millis)
-			if r.Error != "" {
-				fmt.Fprint(out, "  ", r.Error)
+			_, err := fmt.Fprintf(out, "%-4s  %-15s build=%s  assets=%d  previous=%d  requests=%d  %dms%s\n",
+				status, r.Site, r.Build, r.Assets, r.Previous, r.Requests, r.Millis, detail)
+			if err != nil {
+				return fail(err)
 			}
-			fmt.Fprintln(out)
 		}
 	}
 	if code == 0 && *snapshot != "" {
